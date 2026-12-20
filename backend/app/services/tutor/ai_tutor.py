@@ -305,7 +305,7 @@ Response:"""
             question=full_question
         )
         
-        explanation = self._call_llm(prompt)
+        explanation = self._call_llm(prompt, mode="explain", context=context_str)
         
         return {
             "explanation": explanation,
@@ -371,7 +371,7 @@ Response:"""
             message=message
         )
         
-        response = self._call_llm(prompt)
+        response = self._call_llm(prompt, mode="chat", context=context_str)
         
         return {
             "response": response,
@@ -547,7 +547,7 @@ Response:"""
             context=context_str
         )
         
-        hint = self._call_llm(prompt)
+        hint = self._call_llm(prompt, mode="hint", context=context_str)
         
         return {
             "hint": hint,
@@ -582,7 +582,7 @@ Response:"""
         
         prompt = self.PROMPTS["summarize"].format(content=content[:4000])
         
-        summary = self._call_llm(prompt)
+        summary = self._call_llm(prompt, mode="summarize", context=content[:4000])
         
         return {
             "summary": summary,
@@ -652,7 +652,7 @@ Response:"""
             num_questions=num_questions
         )
         
-        questions_text = self._call_llm(prompt)
+        questions_text = self._call_llm(prompt, mode="generate_questions", context=context_str)
         
         # Parse questions - try JSON first, fallback to regex
         questions = self._parse_mcq_json(questions_text)
@@ -784,19 +784,27 @@ Response:"""
         
         return suggestions
     
-    def _call_llm(self, prompt: str) -> str:
+    def _call_llm(
+        self,
+        prompt: str,
+        mode: Optional[str] = None,
+        context: Optional[str] = None
+    ) -> str:
         """
         Call the LLM with a prompt.
-        
+
         Args:
             prompt: The prompt to send
-            
+            mode: Request type (explain, chat, hint, summarize, generate_questions),
+                used by the offline fallback
+            context: Retrieved course material text, used by the offline fallback
+
         Returns:
             LLM response text
         """
         if not self.llm_client:
-            return self._get_mock_response(prompt)
-        
+            return self._get_mock_response(prompt, mode=mode, context=context)
+
         try:
             if self.provider == "huggingface":
                 return self._call_huggingface(prompt)
@@ -804,7 +812,7 @@ Response:"""
                 return self._call_openai(prompt)
         except Exception as e:
             logger.error(f"LLM call error: {e}")
-            return self._get_mock_response(prompt)
+            return self._get_mock_response(prompt, mode=mode, context=context)
     
     def _call_huggingface(self, prompt: str) -> str:
         """Call the HuggingFace Inference API."""
@@ -833,35 +841,55 @@ Response:"""
         )
         return response.choices[0].message.content
     
-    def _get_mock_response(self, prompt: str) -> str:
+    def _get_mock_response(
+        self,
+        prompt: str,
+        mode: Optional[str] = None,
+        context: Optional[str] = None
+    ) -> str:
         """
         Generate a 'Smart Offline' response using retrieved context when LLM is unavailable.
-        Uses regex to extract the RAG context from the detailed prompt.
+
+        Callers pass `mode` and `context` directly. If they are missing, the mode is
+        guessed from keywords and the context is taken from the prompt text.
         """
         import re
-        
-        # 1. Extract Context from the prompt structure
-        context = ""
-        # Prompts are formatted like "Course Materials Context:\n{context}\n\n"
-        context_match = re.search(r"(?:Course Materials Context|Relevant Course Materials):\s*\n(.*?)(?:\n\n|\n[A-Z][a-zA-Z\s]+:|$)", prompt, re.DOTALL)
-        
-        if context_match:
-            raw_context = context_match.group(1).strip()
-            # If we found something substantial (more than just a label)
-            if len(raw_context) > 20:
-                context = raw_context
-                # Truncate if extremely long to avoid massive logs/UI clutter, but keep enough for user
-                if len(context) > 2000:
-                    context = context[:2000] + "\n... (content truncated for display)"
-        
+
+        # 1. Get the course material context
+        if context is None:
+            # Fallback: everything after the RAG header (built by RAGPipeline.build_prompt_context)
+            header = "### Relevant Course Materials:"
+            idx = prompt.find(header)
+            context = prompt[idx + len(header):] if idx != -1 else ""
+
+        context = (context or "").strip()
+        if context.startswith("### Relevant Course Materials:"):
+            context = context[len("### Relevant Course Materials:"):].strip()
+
+        if len(context) > 2000:
+            # Keep the display readable
+            context = context[:2000] + "\n... (content truncated for display)"
+
         if not context:
             context = "No specific course materials found for this query in the database."
             logger.warning(f"RAG context retrieval empty for prompt: {prompt[:50]}...")
 
-        # 2. Return context-aware responses based on prompt type
-        prompt_lower = prompt.lower()
-        
-        if "explain" in prompt_lower or "chat" in prompt_lower or "conversation" in prompt_lower:
+        # 2. Work out the request type (check quiz generation before "explain",
+        #    because the quiz prompt asks for an "explanation" field)
+        if mode is None:
+            prompt_lower = prompt.lower()
+            if "generate" in prompt_lower and "questions" in prompt_lower:
+                mode = "generate_questions"
+            elif "hint" in prompt_lower:
+                mode = "hint"
+            elif "summarize" in prompt_lower:
+                mode = "summarize"
+            elif "check" in prompt_lower or "evaluate" in prompt_lower:
+                mode = "check"
+            elif "explain" in prompt_lower or "chat" in prompt_lower or "conversation" in prompt_lower:
+                mode = "explain"
+
+        if mode in ("explain", "chat"):
             return f"""✨ **Smart Offline Mode** (AI Tutor)
 
 I found the following relevant information in your course materials that answers your question:
@@ -870,9 +898,9 @@ I found the following relevant information in your course materials that answers
 {context}
 ---------------------------------------------------
 
-*(Note: The OpenAI API key is currently invalid/missing, so I cannot generate a custom explanation. However, the search results above are accurate from your uploaded documents.)*"""
+*(Note: The AI model is currently unavailable, so I cannot generate a custom explanation. The excerpts above come straight from your course materials.)*"""
             
-        elif "generate" in prompt_lower and "questions" in prompt_lower:
+        elif mode == "generate_questions":
             # Extract topic
             topic = "the topic"
             topic_match = re.search(r"Topic: (.*)", prompt)
@@ -945,9 +973,9 @@ I found the following relevant information in your course materials that answers
 ]
 ```
 
-*(Generated in Offline Mode - Connect OpenAI API for topic-specific questions)*"""
+*(Generated in Offline Mode - topic-specific questions need the AI model to be available)*"""
             
-        elif "check" in prompt_lower or "evaluate" in prompt_lower:
+        elif mode == "check":
              return f"""✨ **Smart Offline Feedback**
 
 I've analyzed your answer against the course materials:
@@ -960,7 +988,7 @@ I cannot perform detailed grading without the AI model, but please ensure your a
 
 *(Running in Offline Mode)*"""
              
-        elif "hint" in prompt_lower:
+        elif mode == "hint":
              return f"""💡 **Hint (Offline Mode)**
              
 Review this section of your notes:
@@ -969,7 +997,7 @@ Review this section of your notes:
 
 Focus on how this concept applies to the problem statement."""
 
-        elif "summarize" in prompt_lower:
+        elif mode == "summarize":
              return f"""📝 **Material Summary (Offline)**
 
 Here is the start of the material content:
