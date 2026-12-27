@@ -55,5 +55,20 @@ class Settings(BaseSettings):
             self.SQLALCHEMY_DATABASE_URI = database_url
         elif not self.SQLALCHEMY_DATABASE_URI:
             self.SQLALCHEMY_DATABASE_URI = f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}/{self.POSTGRES_DB}"
+        self.SQLALCHEMY_DATABASE_URI = self._use_psycopg2_driver(self.SQLALCHEMY_DATABASE_URI)
+
+    @staticmethod
+    def _use_psycopg2_driver(url: str) -> str:
+        """
+        Make Postgres URLs use the installed psycopg2 driver.
+
+        SQLAlchemy 2.1+ maps a plain postgresql:// URL to psycopg (v3), which is not
+        installed. Fly.io and Supabase also hand out postgres:// URLs, which SQLAlchemy
+        rejects. URLs that already name a driver are left alone.
+        """
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg2://" + url[len(prefix):]
+        return url
 
 settings = Settings()
