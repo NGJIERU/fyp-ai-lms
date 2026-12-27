@@ -4,7 +4,13 @@ Tests for AI Tutor Service
 import pytest
 from unittest.mock import Mock, patch, MagicMock
 
-from app.services.tutor.answer_checker import AnswerChecker, QuestionType, GradingMode
+from app.core.config import settings
+from app.services.tutor.answer_checker import (
+    AnswerChecker,
+    CodeExecutionDisabledError,
+    GradingMode,
+    QuestionType,
+)
 from app.services.tutor.rag_pipeline import RAGPipeline, ContextBuilder
 from app.services.tutor.ai_tutor import AITutor
 
@@ -155,7 +161,23 @@ class TestAnswerChecker:
     
     # ==================== Python Code Tests ====================
     
-    def test_python_code_syntax_error(self, checker):
+    @pytest.fixture
+    def code_execution_on(self, monkeypatch):
+        monkeypatch.setattr(settings, "ENABLE_CODE_EXECUTION", True)
+    
+    def test_python_code_refused_when_disabled(self, checker, monkeypatch):
+        """Submitted code must never run while code execution is off."""
+        monkeypatch.setattr(settings, "ENABLE_CODE_EXECUTION", False)
+        question = {"function_name": "f", "test_cases": [{"input": [], "expected": 1}]}
+        
+        with patch("app.services.tutor.answer_checker.subprocess.run") as run:
+            with pytest.raises(CodeExecutionDisabledError):
+                checker.check_answer(
+                    QuestionType.PYTHON_CODE, question, "def f(): return 1", GradingMode.PRACTICE
+                )
+        run.assert_not_called()
+    
+    def test_python_code_syntax_error(self, checker, code_execution_on):
         """Test Python code with syntax error."""
         question = {
             "function_name": "add",
@@ -173,7 +195,7 @@ class TestAnswerChecker:
         assert result["score"] == 0
         assert "syntax" in result["feedback"].lower() or "error" in result["feedback"].lower()
     
-    def test_python_code_correct(self, checker):
+    def test_python_code_correct(self, checker, code_execution_on):
         """Test Python code with correct solution."""
         question = {
             "function_name": "add",
@@ -196,7 +218,7 @@ class TestAnswerChecker:
         assert result["tests_passed"] == 3
         assert result["tests_total"] == 3
     
-    def test_python_code_partial_correct(self, checker):
+    def test_python_code_partial_correct(self, checker, code_execution_on):
         """Test Python code with partial correctness."""
         question = {
             "function_name": "absolute",

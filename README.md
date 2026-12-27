@@ -16,8 +16,6 @@ A Final Year Project (FYP) implementing an intelligent LMS with personalized AI 
 | **API Docs** | https://fyp-ai-lms-backend.fly.dev/docs |
 
 **Demo Credentials:**
-- **Admin:** `admin@lms.edu` / `admin123`
-- **Lecturer:** `smith@lms.edu` / `lecturer123`
 - **Student:** `alice@lms.edu` / `student123`
 
 ## 🚀 Quick Start (Local Development)

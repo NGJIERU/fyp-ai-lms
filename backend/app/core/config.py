@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 43200  # 30 days
 
+    # Runs submitted Python code on this machine WITHOUT a sandbox.
+    # Only turn on for local development, never on a public server.
+    ENABLE_CODE_EXECUTION: bool = False
+
     # AI / LLM settings
     # OpenAI (legacy - can be removed)
     OPENAI_API_KEY: Optional[str] = None

@@ -9,10 +9,20 @@ from enum import Enum
 
 from app import models
 from app.api import deps
+from app.core.config import settings
 from app.core.database import get_db
 from app.services.tutor import get_ai_tutor
 
 router = APIRouter()
+
+
+def _require_code_execution() -> None:
+    """Reject Python code answers unless code execution is enabled."""
+    if not settings.ENABLE_CODE_EXECUTION:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Python code answers are turned off on this server.",
+        )
 
 
 # Enums
@@ -192,6 +202,9 @@ def check_answer(
     In practice mode: Full solutions and explanations are shown.
     In graded mode: Only hints are provided, no full solutions.
     """
+    if request.question_type == QuestionTypeEnum.python_code:
+        _require_code_execution()
+
     tutor = get_ai_tutor()
     result = tutor.check_answer(
         db=db,
@@ -506,6 +519,8 @@ def execute_code(
     """
     Execute Python code against test cases.
     """
+    _require_code_execution()
+
     tutor = get_ai_tutor()
     
     question = {

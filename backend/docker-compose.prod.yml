@@ -1,0 +1,51 @@
+# Production backend on a server shared with other apps. The database is on Supabase, not here.
+#
+# Run from this folder, with a .env file beside this one (never commit it):
+#   DATABASE_URL=...            Supabase "Session pooler" connection string
+#   SECRET_KEY=...              generate with: openssl rand -hex 32
+#   HUGGINGFACE_API_TOKEN=...
+#   YOUTUBE_API_KEY=...         optional, for the crawler
+#   GITHUB_ACCESS_TOKEN=...     optional, for the crawler
+#
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# A missing required value stops the command with a clear message.
+name: lms-prod
+
+services:
+  # Not called "app": the wallet project's Caddy already uses that name for its own backend.
+  lms-api:
+    build: .
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+      HUGGINGFACE_API_TOKEN: ${HUGGINGFACE_API_TOKEN:?set HUGGINGFACE_API_TOKEN in .env}
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
+      GITHUB_ACCESS_TOKEN: ${GITHUB_ACCESS_TOKEN:-}
+      # Fixed here on purpose, so .env cannot turn it on: submitted code would run without a sandbox.
+      ENABLE_CODE_EXECUTION: "false"
+    # No published port: the only way in is Caddy, over the lms-edge network.
+    networks:
+      - lms-edge
+    volumes:
+      # Uploaded files must survive rebuilds.
+      - lecturer-materials:/app/media/lecturer_materials
+      # course_materials.py hardcodes this path, so the container uses it too.
+      - course-materials:/Users/jieru_0901/fyp_antigravity_5Dec_py/uploads/course_materials
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+networks:
+  # Shared only with Caddy, so this app cannot reach the wallet's database, Kafka or Redis.
+  lms-edge:
+    name: lms-edge
+
+volumes:
+  lecturer-materials:
+  course-materials:

@@ -55,7 +55,10 @@ def register_user(
     user_in: user_schemas.UserCreate,
 ) -> Any:
     """
-    Create new user without the need to be logged in
+    Create new user without the need to be logged in.
+
+    Public sign-ups are always active students. Any role or is_active value in the
+    request is ignored, so nobody can register themselves as a lecturer or admin.
     """
     user = db.query(models.User).filter(models.User.email == user_in.email).first()
     if user:
@@ -68,8 +71,8 @@ def register_user(
         email=user_in.email,
         hashed_password=security.get_password_hash(user_in.password),
         full_name=user_in.full_name,
-        role=user_in.role,
-        is_active=user_in.is_active,
+        role=models.UserRole.STUDENT,
+        is_active=True,
     )
     db.add(db_user)
     db.commit()

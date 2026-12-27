@@ -11,6 +11,8 @@ import os
 from typing import Dict, Any, Optional, List, Tuple
 from enum import Enum
 
+from app.core.config import settings
+
 logger = logging.getLogger(__name__)
 
 
@@ -24,6 +26,10 @@ class QuestionType(str, Enum):
 class GradingMode(str, Enum):
     PRACTICE = "practice"  # Full solutions shown
     GRADED = "graded"      # Only hints, no full solutions
+
+
+class CodeExecutionDisabledError(Exception):
+    """Raised when a Python code answer is submitted while code execution is off."""
 
 
 class AnswerChecker:
@@ -213,6 +219,10 @@ class AnswerChecker:
             "model_solution": "def my_function(a, b): return a + b"
         }
         """
+        # Submitted code runs unsandboxed, so refuse unless explicitly enabled
+        if not settings.ENABLE_CODE_EXECUTION:
+            raise CodeExecutionDisabledError("Python code answers are turned off on this server.")
+
         function_name = question.get("function_name", "solution")
         test_cases = question.get("test_cases", [])
         
