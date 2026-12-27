@@ -325,20 +325,74 @@ class TestAITutor:
             tutor = AITutor()
             return tutor
     
+    SAMPLE_CONTEXT = (
+        "### Relevant Course Materials:\n\n"
+        "**[1] Intro to Recursion**\n"
+        "Source: lecturer | Type: pdf\n"
+        "A recursive function calls itself until it reaches a base case.\n"
+    )
+
     def test_get_mock_response_explain(self, mock_tutor):
-        """Test mock response for explanation."""
-        response = mock_tutor._get_mock_response("Please explain this concept")
-        assert "mock explanation" in response.lower() or "key points" in response.lower()
-    
+        """Offline explanation shows the course material text."""
+        response = mock_tutor._get_mock_response(
+            "Please explain this concept", mode="explain", context=self.SAMPLE_CONTEXT
+        )
+        assert "offline mode" in response.lower()
+        assert "calls itself until it reaches a base case" in response
+        assert "OpenAI" not in response
+
     def test_get_mock_response_hint(self, mock_tutor):
-        """Test mock response for hint."""
-        response = mock_tutor._get_mock_response("Give me a hint for this problem")
-        assert "consider" in response.lower() or "think" in response.lower()
-    
+        """Offline hint points to the course material text."""
+        response = mock_tutor._get_mock_response(
+            "Give me a hint for this problem", mode="hint", context=self.SAMPLE_CONTEXT
+        )
+        assert "hint" in response.lower()
+        assert "Intro to Recursion" in response
+
     def test_get_mock_response_summarize(self, mock_tutor):
-        """Test mock response for summarization."""
-        response = mock_tutor._get_mock_response("Summarize this material")
+        """Offline summary shows the start of the material."""
+        response = mock_tutor._get_mock_response(
+            "Summarize this material", mode="summarize", context="Recursion is a technique..."
+        )
         assert "summary" in response.lower()
+        assert "Recursion is a technique" in response
+
+    def test_get_mock_response_no_context(self, mock_tutor):
+        """Offline mode says so when no materials were found."""
+        response = mock_tutor._get_mock_response("Please explain", mode="explain", context="")
+        assert "no specific course materials found" in response.lower()
+
+    def test_get_mock_response_reads_context_from_prompt(self, mock_tutor):
+        """Without explicit context, all material text after the RAG header is used."""
+        prompt = "You are an AI tutor. Explain this.\n\n" + self.SAMPLE_CONTEXT
+        response = mock_tutor._get_mock_response(prompt)
+        assert "calls itself until it reaches a base case" in response
+
+    def test_offline_chat_includes_material_text(self, mock_tutor):
+        """_call_llm with no client falls back with the chat context."""
+        mock_tutor.llm_client = None
+        response = mock_tutor._call_llm("any prompt", mode="chat", context=self.SAMPLE_CONTEXT)
+        assert "calls itself until it reaches a base case" in response
+
+    def test_offline_quiz_returns_parsed_questions(self, mock_tutor):
+        """Offline quiz generation returns 5 parseable MCQs."""
+        mock_tutor.llm_client = None
+        prompt = mock_tutor.PROMPTS["generate_questions"].format(
+            topic="Recursion", cognitive_level="apply",
+            context=self.SAMPLE_CONTEXT, num_questions=5
+        )
+        text = mock_tutor._call_llm(prompt, mode="generate_questions", context=self.SAMPLE_CONTEXT)
+        questions = mock_tutor._parse_mcq_json(text)
+        assert len(questions) == 5
+        assert all("Recursion" in q["question"] for q in questions)
+
+    def test_mode_guess_prefers_quiz_over_explain(self, mock_tutor):
+        """The quiz prompt mentions 'explanation', but must not be treated as explain."""
+        prompt = mock_tutor.PROMPTS["generate_questions"].format(
+            topic="Recursion", cognitive_level="apply",
+            context=self.SAMPLE_CONTEXT, num_questions=5
+        )
+        assert len(mock_tutor._parse_mcq_json(mock_tutor._get_mock_response(prompt))) == 5
     
     def test_parse_generated_questions(self, mock_tutor):
         """Test parsing generated questions."""
