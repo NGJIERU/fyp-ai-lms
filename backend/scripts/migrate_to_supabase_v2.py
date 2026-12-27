@@ -7,16 +7,19 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
+from app.core.config import Settings
 from app.models import User, Course, Syllabus, Material, MaterialTopic, StudentEnrollment, QuizAttempt, TopicPerformance
 
 # Local PostgreSQL connection
 LOCAL_DB_URL = "postgresql://jieru_0901:@localhost/lms_db"
 
-# Supabase PostgreSQL connection
-SUPABASE_DB_URL = "postgresql://postgres:Ngjieren%4002@db.yxyplzwvunedqvcdetqg.supabase.co:5432/postgres"
+# Supabase PostgreSQL connection: read from the environment, never hardcode it here
+SUPABASE_DB_URL = os.environ.get("SUPABASE_DB_URL")
+if not SUPABASE_DB_URL:
+    sys.exit("Set SUPABASE_DB_URL to the Supabase connection string before running this script.")
 
-local_engine = create_engine(LOCAL_DB_URL)
-supabase_engine = create_engine(SUPABASE_DB_URL)
+local_engine = create_engine(Settings._use_psycopg2_driver(LOCAL_DB_URL))
+supabase_engine = create_engine(Settings._use_psycopg2_driver(SUPABASE_DB_URL))
 
 LocalSession = sessionmaker(bind=local_engine)
 SupabaseSession = sessionmaker(bind=supabase_engine)
