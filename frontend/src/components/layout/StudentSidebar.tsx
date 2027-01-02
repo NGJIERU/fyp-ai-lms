@@ -3,18 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { apiFetch } from "@/lib/api";
-
-type EnrolledCourse = {
-    course_id: number;
-    code: string;
-    name: string;
-    weak_topics_count: number;
-};
-
-type StudentDashboardData = {
-    enrolled_courses: EnrolledCourse[];
-};
+import { fetchStudentDashboard, type EnrolledCourse } from "@/lib/studentDashboard";
 
 export default function StudentSidebar() {
     const pathname = usePathname();
@@ -33,10 +22,8 @@ export default function StudentSidebar() {
                 const token = localStorage.getItem("access_token");
                 if (!token) return;
 
-                // We reuse the dashboard endpoint to get enrolled courses
-                const data = await apiFetch<StudentDashboardData>("/api/v1/dashboard/student", {
-                    headers: { Authorization: `Bearer ${token}` }
-                });
+                // We reuse the dashboard data to get enrolled courses
+                const data = await fetchStudentDashboard(token);
                 setCourses(data.enrolled_courses || []);
             } catch (err) {
                 console.error("Failed to load sidebar courses", err);
