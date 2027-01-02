@@ -6,6 +6,7 @@ import ReactMarkdown from "react-markdown";
 import TutorExplanation from "@/components/tutor/TutorExplanation";
 import RecommendationCard from "@/components/recommendations/RecommendationCard";
 import BundleCard from "@/components/recommendations/BundleCard";
+import MaterialLink from "@/components/materials/MaterialLink";
 import RecommendationFilters, { SortOption, FilterOption } from "@/components/recommendations/RecommendationFilters";
 import { SmartFeedSkeleton } from "@/components/ui/Skeleton";
 import { useParams, useRouter } from "next/navigation";
@@ -459,7 +460,13 @@ export default function StudentCourseDetailPage() {
                 </span>
               </h1>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              <Link
+                href={`/courses/${courseId}/materials`}
+                className="rounded-lg border border-indigo-200 bg-white px-4 py-2 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-50"
+              >
+                Course materials
+              </Link>
               <Link
                 href={`/student/course/${courseId}/chat`}
                 className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
@@ -830,10 +837,10 @@ function WeekCard({
                     <p className="mb-2 font-semibold text-gray-500 uppercase tracking-wider text-[10px]">Sources</p>
                     <div className="flex flex-wrap gap-2">
                       {tutorResponse.sources.map((source, index) => (
-                        <a key={`${source.title}-${index}`} href={source.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded border border-gray-200 bg-white px-2 py-1 text-gray-600 hover:border-indigo-200 hover:text-indigo-600 hover:shadow-sm transition">
+                        <MaterialLink key={`${source.title}-${index}`} url={source.url} className="inline-flex items-center gap-1 rounded border border-gray-200 bg-white px-2 py-1 text-gray-600 hover:border-indigo-200 hover:text-indigo-600 hover:shadow-sm transition">
                           <span className="truncate max-w-[150px]">{source.title}</span>
                           <span className="text-gray-400">↗</span>
-                        </a>
+                        </MaterialLink>
                       ))}
                     </div>
                   </div>

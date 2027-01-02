@@ -2,4 +2,4 @@
 
 Shared helpers.
 
-- `api.ts`: `apiFetch`: calls the backend with the login token and handles errors.
+- `api.ts`: Calls the backend with the login token and handles errors: `apiFetch` for data, `apiDownload`, `openFile` and `saveFile` for files.

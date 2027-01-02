@@ -10,6 +10,7 @@ Backend tests, plus some manual scripts. Automated tests use a temporary SQLite 
 - `test_courses_api.py`: Courses API and permissions.
 - `test_syllabus_api.py`: Syllabus API, versions and permissions.
 - `test_materials_api.py`: Materials API: listing, search, approval and ratings.
+- `test_course_materials_api.py`: Listing, downloading, uploading, editing and deleting a course's materials, and who may do it.
 - `test_crawling_api.py`: Who can start a crawl, and input limits.
 - `test_crawler_manager.py`: Crawler manager, using fake crawlers.
 - `test_models.py`: Course and syllabus models.

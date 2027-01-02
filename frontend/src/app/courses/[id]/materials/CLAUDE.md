@@ -2,4 +2,4 @@
 
 Course materials page (`/courses/:id/materials`).
 
-- `page.tsx`: Demo view of a course's files, with a lecturer/student switch that only changes the display.
+- `page.tsx`: A course's files and web links by week. Lecturers and admins can also upload and delete files.

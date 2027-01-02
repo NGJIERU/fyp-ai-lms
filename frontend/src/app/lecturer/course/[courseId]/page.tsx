@@ -308,6 +308,13 @@ export default function LecturerCourseDetailPage() {
                   <span className="text-indigo-600">→</span>
                 </Link>
                 <Link
+                  href={`/courses/${courseId}/materials`}
+                  className="flex items-center justify-between rounded-xl border border-gray-100 px-4 py-3 text-sm font-medium text-gray-700 hover:border-indigo-200"
+                >
+                  Course materials
+                  <span className="text-indigo-600">→</span>
+                </Link>
+                <Link
                   href={`/lecturer/course/${courseId}/students`}
                   className="flex items-center justify-between rounded-xl border border-gray-100 px-4 py-3 text-sm font-medium text-gray-700 hover:border-indigo-200"
                 >
