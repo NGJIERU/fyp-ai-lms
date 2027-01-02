@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 
-type MeResponse = {
+export type MeResponse = {
   id: number;
   email: string;
   full_name?: string | null;
@@ -15,6 +15,9 @@ export function useRequireRole(allowedRoles: string[]) {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [authorized, setAuthorized] = useState(false);
+  const [user, setUser] = useState<MeResponse | null>(null);
+  // Pages pass a new array on every render, so compare the names to check only once
+  const roles = allowedRoles.join(",");
 
   useEffect(() => {
     const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : null;
@@ -35,7 +38,8 @@ export function useRequireRole(allowedRoles: string[]) {
 
         if (cancelled) return;
 
-        if (allowedRoles.includes(me.role)) {
+        if (roles.split(",").includes(me.role)) {
+          setUser(me);
           setAuthorized(true);
         } else {
           router.replace("/");
@@ -56,7 +60,7 @@ export function useRequireRole(allowedRoles: string[]) {
     return () => {
       cancelled = true;
     };
-  }, [allowedRoles, router]);
+  }, [roles, router]);
 
-  return { loading, authorized };
+  return { loading, authorized, user };
 }

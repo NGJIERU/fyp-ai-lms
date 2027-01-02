@@ -3,6 +3,7 @@
 import { useState, useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { DocumentArrowUpIcon } from '@heroicons/react/24/outline';
+import { apiFetch } from '@/lib/api';
 
 interface MaterialUploadProps {
     courseId: number;
@@ -65,9 +66,7 @@ export default function MaterialUpload({ courseId, onUploadSuccess, initialWeek 
         setUploadProgress(0);
 
         try {
-            const token = localStorage.getItem('token');
             const formData = new FormData();
-
             formData.append('week_number', selectedWeek.toString());
 
             if (files.length === 1) {
@@ -77,48 +76,17 @@ export default function MaterialUpload({ courseId, onUploadSuccess, initialWeek 
                 if (files[0].description) {
                     formData.append('description', files[0].description);
                 }
-
-                const response = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL || ""}/courses/${courseId}/materials/upload`, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    },
-                    body: formData
-                });
-
-                if (response.status === 401) {
-                    window.location.href = '/login';
-                    throw new Error('Authentication expired');
-                }
-
-                if (!response.ok) {
-                    const errorData = await response.json();
-                    throw new Error(errorData.detail || 'Upload failed');
-                }
             } else {
                 // Batch upload
                 files.forEach(({ file }) => formData.append('files', file));
                 formData.append('titles', JSON.stringify(files.map(f => f.title)));
                 formData.append('descriptions', JSON.stringify(files.map(f => f.description)));
-
-                const response = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL || ""}/courses/${courseId}/materials/upload-batch`, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    },
-                    body: formData
-                });
-
-                if (response.status === 401) {
-                    window.location.href = '/login';
-                    throw new Error('Authentication expired');
-                }
-
-                if (!response.ok) {
-                    const errorData = await response.json();
-                    throw new Error(errorData.detail || 'Batch upload failed');
-                }
             }
+
+            await apiFetch(
+                `/api/v1/courses/${courseId}/materials/${files.length === 1 ? 'upload' : 'upload-batch'}`,
+                { method: 'POST', body: formData }
+            );
 
             setUploadProgress(100);
             setFiles([]);
@@ -259,7 +227,7 @@ export default function MaterialUpload({ courseId, onUploadSuccess, initialWeek 
                     <div className="mt-5">
                         <button
                             onClick={handleUpload}
-                            disabled={isUploading}
+                            disabled={isUploading || files.some(f => !f.title.trim())}
                             type="button"
                             className="inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:bg-gray-400"
                         >

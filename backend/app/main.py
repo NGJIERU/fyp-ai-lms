@@ -27,13 +27,10 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],  # Lets the web app read a file's name
 )
 
 app.include_router(api_router, prefix=settings.API_V1_STR)
-
-from fastapi.staticfiles import StaticFiles
-
-app.mount("/lecturer/materials", StaticFiles(directory="media/lecturer_materials"), name="lecturer_materials")
 
 
 @app.get("/")

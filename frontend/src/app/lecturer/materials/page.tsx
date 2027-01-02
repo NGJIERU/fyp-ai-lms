@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { apiFetch } from "@/lib/api";
+import MaterialLink from "@/components/materials/MaterialLink";
 import { useRequireRole } from "@/hooks/useRequireRole";
 
 type LecturerDashboardResponse = {
@@ -517,14 +518,12 @@ function MaterialsContent() {
                                   </span>
                                 </div>
                               </div>
-                              <a
-                                href={item.material?.url ?? "#"}
-                                target="_blank"
-                                rel="noreferrer"
+                              <MaterialLink
+                                url={item.material?.url}
                                 className="text-sm font-medium text-indigo-600 hover:text-indigo-500"
                               >
                                 Open resource ↗
-                              </a>
+                              </MaterialLink>
                             </div>
 
                             <div className="mt-4 flex flex-wrap items-center gap-3">

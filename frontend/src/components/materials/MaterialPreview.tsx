@@ -1,13 +1,8 @@
 "use client";
 
 import { useEffect, useState } from 'react';
-
-interface Material {
-    id: number;
-    title: string;
-    file_name: string;
-    content_type: string;
-}
+import { apiDownload } from '@/lib/api';
+import type { Material } from './types';
 
 interface MaterialPreviewProps {
     material: Material;
@@ -17,60 +12,42 @@ interface MaterialPreviewProps {
 
 export default function MaterialPreview({ material, courseId, onClose }: MaterialPreviewProps) {
     const [pdfUrl, setPdfUrl] = useState<string | null>(null);
-    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
-        const fetchPdf = async () => {
-            try {
-                const token = localStorage.getItem('token');
-                const response = await fetch(
-                    `${process.env.NEXT_PUBLIC_API_BASE_URL || ""}/courses/${courseId}/materials/${material.id}/download`,
-                    {
-                        headers: {
-                            'Authorization': `Bearer ${token}`
-                        }
-                    }
-                );
+        let cancelled = false;
+        let objectUrl: string | null = null;
 
-                if (!response.ok) {
-                    throw new Error('Failed to load PDF');
-                }
-
-                const blob = await response.blob();
-                const url = window.URL.createObjectURL(blob);
-                setPdfUrl(url);
-            } catch (err) {
-                alert('Failed to load preview');
-                onClose();
-            } finally {
-                setLoading(false);
-            }
-        };
-
-        if (material.content_type === 'application/pdf') {
-            fetchPdf();
-        }
+        apiDownload(`/api/v1/courses/${courseId}/materials/${material.id}/download`)
+            .then(blob => {
+                if (cancelled) return;
+                objectUrl = window.URL.createObjectURL(blob);
+                setPdfUrl(objectUrl);
+            })
+            .catch(err => {
+                if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load preview');
+            });
 
         return () => {
-            if (pdfUrl) {
-                window.URL.revokeObjectURL(pdfUrl);
-            }
+            cancelled = true;
+            if (objectUrl) window.URL.revokeObjectURL(objectUrl);
         };
-    }, [material, courseId]);
+    }, [material.id, courseId]);
 
     return (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
             <div className="bg-white rounded-lg w-full max-w-6xl h-[90vh] flex flex-col">
                 {/* Header */}
                 <div className="flex items-center justify-between p-4 border-b">
                     <div>
-                        <h3 className="text-lg font-semibold">{material.title}</h3>
+                        <h3 className="text-lg font-semibold text-gray-900">{material.title}</h3>
                         <p className="text-sm text-gray-500">{material.file_name}</p>
                     </div>
                     <button
                         onClick={onClose}
                         className="text-gray-500 hover:text-gray-700"
                     >
+                        <span className="sr-only">Close preview</span>
                         <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
                         </svg>
@@ -79,10 +56,8 @@ export default function MaterialPreview({ material, courseId, onClose }: Materia
 
                 {/* Content */}
                 <div className="flex-1 overflow-hidden">
-                    {loading ? (
-                        <div className="flex justify-center items-center h-full">
-                            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-                        </div>
+                    {error ? (
+                        <div className="flex justify-center items-center h-full text-red-700">{error}</div>
                     ) : pdfUrl ? (
                         <iframe
                             src={pdfUrl}
@@ -90,8 +65,8 @@ export default function MaterialPreview({ material, courseId, onClose }: Materia
                             title="PDF Preview"
                         />
                     ) : (
-                        <div className="flex justify-center items-center h-full text-gray-500">
-                            Preview not available for this file type
+                        <div className="flex justify-center items-center h-full">
+                            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
                         </div>
                     )}
                 </div>

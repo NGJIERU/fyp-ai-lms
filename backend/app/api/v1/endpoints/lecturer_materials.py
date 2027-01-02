@@ -1,5 +1,4 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
-from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from datetime import datetime
 from pydantic import BaseModel, HttpUrl
@@ -15,10 +14,6 @@ from app import models, schemas
 from app.api import deps
 
 router = APIRouter()
-
-# Directory for uploaded files (local for now)
-UPLOAD_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../media/lecturer_materials"))
-os.makedirs(UPLOAD_ROOT, exist_ok=True)
 
 # Initialize OpenAI client
 openai_client = OpenAI(api_key=settings.OPENAI_API_KEY) if settings.OPENAI_API_KEY else None
@@ -191,12 +186,13 @@ async def upload_material(
         if file:
             ext = os.path.splitext(file.filename)[1]
             safe_name = f"material_{current_user.id}_{int(datetime.utcnow().timestamp())}{ext}"
-            file_path = os.path.join(UPLOAD_ROOT, safe_name)
+            os.makedirs(settings.LECTURER_MATERIALS_DIR, exist_ok=True)
+            file_path = os.path.join(settings.LECTURER_MATERIALS_DIR, safe_name)
             with open(file_path, "wb") as buffer:
                 shutil.copyfileobj(file.file, buffer)
             
             material_data.update({
-                "url": f"/lecturer/materials/{safe_name}",
+                "url": None,  # Opened through GET /materials/{id}/file
                 "file_name": file.filename,
                 "file_path": file_path,
                 "file_size": os.path.getsize(file_path),
@@ -238,10 +234,3 @@ async def upload_material(
     except Exception as e:
         print(f"Upload error: {e}")
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
-
-@router.get("/{filename}")
-async def serve_material(filename: str):
-    file_path = os.path.join(UPLOAD_ROOT, filename)
-    if not os.path.isfile(file_path):
-        raise HTTPException(status_code=404, detail="File not found")
-    return FileResponse(file_path)

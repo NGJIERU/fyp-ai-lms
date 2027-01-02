@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import MaterialLink from "@/components/materials/MaterialLink";
 import { 
   PlayCircleIcon, 
   DocumentTextIcon, 
@@ -145,10 +146,8 @@ export default function RecommendationCard({
             </div>
             
             {/* Open Link Button */}
-            <a
-              href={material.url}
-              target="_blank"
-              rel="noreferrer"
+            <MaterialLink
+              url={material.url}
               onClick={() => onMaterialClick(material.id)}
               className={`flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                 isLiked 
@@ -158,7 +157,7 @@ export default function RecommendationCard({
             >
               Open
               <ArrowTopRightOnSquareIcon className="w-3.5 h-3.5" />
-            </a>
+            </MaterialLink>
           </div>
           
           {/* Topic */}

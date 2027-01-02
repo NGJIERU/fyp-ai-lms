@@ -4,9 +4,10 @@ Matches crawled materials to weekly syllabus using semantic similarity
 Ranks and filters recommendations for lecturer approval
 """
 import logging
+from collections import defaultdict
 from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime, timezone
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.models.material import Material, MaterialTopic
 from app.models.syllabus import Syllabus
@@ -17,6 +18,16 @@ from app.services.processing.embedding_cache import EmbeddingCache, get_embeddin
 from app.services.processing.quality_scorer import QualityScorer, get_quality_scorer
 
 logger = logging.getLogger(__name__)
+
+# Loads each mapping's material in the same query, without its full text and embedding
+LOAD_MATERIAL_SUMMARY = joinedload(MaterialTopic.material).load_only(
+    Material.title,
+    Material.url,
+    Material.file_path,
+    Material.source,
+    Material.type,
+    Material.quality_score,
+)
 
 
 class RecommendationEngine:
@@ -103,6 +114,15 @@ class RecommendationEngine:
         materials_query = db.query(Material).filter(
             Material.quality_score >= min_quality
         )
+
+        # Uploaded files are private to the courses they were added to
+        materials_query = materials_query.filter(
+            Material.file_path.is_(None)
+            | Material.topics.any(
+                (MaterialTopic.course_id == course_id)
+                & (MaterialTopic.approved_by_lecturer == True)
+            )
+        )
         
         # Exclude already approved materials if requested
         if exclude_approved:
@@ -151,7 +171,7 @@ class RecommendationEngine:
                 "material": {
                     "id": material.id,
                     "title": material.title,
-                    "url": material.url,
+                    "url": material.link,
                     "source": material.source,
                     "type": material.type,
                     "author": material.author,
@@ -307,6 +327,7 @@ class RecommendationEngine:
         """
         query = (
             db.query(MaterialTopic)
+            .options(LOAD_MATERIAL_SUMMARY)
             .filter(
                 MaterialTopic.course_id == course_id,
                 MaterialTopic.approved_by_lecturer == False
@@ -323,7 +344,6 @@ class RecommendationEngine:
         
         results = []
         for mapping in pending:
-            db.refresh(mapping, ['material', 'course'])
             results.append({
                 "mapping_id": mapping.id,
                 "material_id": mapping.material_id,
@@ -333,7 +353,7 @@ class RecommendationEngine:
                 "material": {
                     "id": mapping.material.id,
                     "title": mapping.material.title,
-                    "url": mapping.material.url,
+                    "url": mapping.material.link,
                     "source": mapping.material.source,
                     "type": mapping.material.type,
                     "quality_score": mapping.material.quality_score,
@@ -566,42 +586,66 @@ class RecommendationEngine:
         Generate study bundles per week using APPROVED materials only.
         Shows lecturer-approved materials for each week's topic.
         """
+        return self.generate_context_bundles_for_courses(
+            db=db,
+            course_ids=[course_id],
+            max_bundles=max_bundles,
+            materials_per_bundle=materials_per_bundle,
+            include_scores=include_scores,
+        )
+
+    def generate_context_bundles_for_courses(
+        self,
+        db: Session,
+        course_ids: List[int],
+        max_bundles: int = 5,
+        materials_per_bundle: int = 3,
+        include_scores: bool = True,
+    ) -> List[Dict[str, Any]]:
+        """
+        Same as generate_context_bundles for several courses, with the same number of
+        queries however many there are. max_bundles applies to each course.
+        """
         syllabus_entries = (
             db.query(Syllabus)
             .filter(
-                Syllabus.course_id == course_id,
+                Syllabus.course_id.in_(course_ids),
                 Syllabus.is_active == True
             )
             .order_by(Syllabus.week_number)
             .all()
         )
+        entries_by_course = defaultdict(list)
+        for entry in syllabus_entries:
+            entries_by_course[entry.course_id].append(entry)
+
+        approved_mappings = (
+            db.query(MaterialTopic)
+            .options(LOAD_MATERIAL_SUMMARY)
+            .filter(
+                MaterialTopic.course_id.in_(course_ids),
+                MaterialTopic.approved_by_lecturer == True
+            )
+            .order_by(MaterialTopic.relevance_score.desc(), MaterialTopic.id)
+            .all()
+        )
+        mappings_by_week = defaultdict(list)
+        for mapping in approved_mappings:
+            mappings_by_week[(mapping.course_id, mapping.week_number)].append(mapping)
 
         bundles: List[Dict[str, Any]] = []
-        for entry in syllabus_entries:
-            # Get APPROVED materials for this week from MaterialTopic
-            approved_mappings = (
-                db.query(MaterialTopic)
-                .filter(
-                    MaterialTopic.course_id == course_id,
-                    MaterialTopic.week_number == entry.week_number,
-                    MaterialTopic.approved_by_lecturer == True
-                )
-                .order_by(MaterialTopic.relevance_score.desc())
-                .limit(materials_per_bundle)
-                .all()
-            )
-            
-            if not approved_mappings:
-                continue
+        for course_id in course_ids:
+            course_bundles = 0
+            for entry in entries_by_course[course_id]:
+                if course_bundles >= max_bundles:
+                    break
 
-            # Build bundle from approved materials
-            bundle_materials = []
-            for mapping in approved_mappings:
-                if mapping.material:
+                bundle_materials = []
+                for mapping in mappings_by_week[(course_id, entry.week_number)][:materials_per_bundle]:
                     material_data = {
                         "id": mapping.material.id,
                         "title": mapping.material.title,
-                        "url": mapping.material.url,
+                        "url": mapping.material.link,
                         "source": mapping.material.source,
                         "type": mapping.material.type,
                     }
@@ -610,23 +654,21 @@ class RecommendationEngine:
                         material_data["quality_score"] = mapping.material.quality_score
                     bundle_materials.append(material_data)
 
-            if not bundle_materials:
-                continue
+                if not bundle_materials:
+                    continue
 
-            summary = self._build_bundle_summary(entry.topic, [{"material": {"title": m["title"]}} for m in bundle_materials])
-            
-            bundles.append(
-                {
-                    "course_id": course_id,
-                    "week_number": entry.week_number,
-                    "topic": entry.topic,
-                    "summary": summary,
-                    "materials": bundle_materials,
-                }
-            )
-
-            if len(bundles) >= max_bundles:
-                break
+                bundles.append(
+                    {
+                        "course_id": course_id,
+                        "week_number": entry.week_number,
+                        "topic": entry.topic,
+                        "summary": self._build_bundle_summary(
+                            entry.topic, [{"material": {"title": m["title"]}} for m in bundle_materials]
+                        ),
+                        "materials": bundle_materials,
+                    }
+                )
+                course_bundles += 1
 
         return bundles
 
