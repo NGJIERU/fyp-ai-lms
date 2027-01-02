@@ -13,8 +13,19 @@ from app import models
 from app.api import deps
 from app.core.database import get_db
 from app.services.recommendation import get_recommendation_engine
+from app.services.recommendation.recommendation_engine import LOAD_MATERIAL_SUMMARY
 
 router = APIRouter()
+
+# A week counts as completed at these mastery levels
+COMPLETED_LEVELS = ("proficient", "mastered")
+
+# Loads each enrollment's course and its lecturer's name in the same query
+LOAD_ENROLLED_COURSE = (
+    joinedload(models.StudentEnrollment.course)
+    .joinedload(models.Course.lecturer)
+    .load_only(models.User.full_name)
+)
 
 
 # ==================== Pydantic Schemas ====================
@@ -165,67 +176,56 @@ def get_student_dashboard(
             detail="Only students can access this dashboard"
         )
     
-    # Get enrolled courses
+    # Get enrolled courses with their lecturers
     enrollments = (
         db.query(models.StudentEnrollment)
+        .options(LOAD_ENROLLED_COURSE)
         .filter(
             models.StudentEnrollment.student_id == current_user.id,
             models.StudentEnrollment.is_active == True
         )
+        .order_by(models.StudentEnrollment.id)
         .all()
     )
+    course_ids = [enrollment.course_id for enrollment in enrollments]
+    
+    # Each figure is one query for all courses together
+    weeks_by_course = dict(
+        db.query(models.Syllabus.course_id, func.count())
+        .filter(
+            models.Syllabus.course_id.in_(course_ids),
+            models.Syllabus.is_active == True
+        )
+        .group_by(models.Syllabus.course_id)
+        .all()
+    )
+    performance_by_course = defaultdict(list)
+    for performance in (
+        db.query(models.TopicPerformance)
+        .filter(
+            models.TopicPerformance.student_id == current_user.id,
+            models.TopicPerformance.course_id.in_(course_ids)
+        )
+    ):
+        performance_by_course[performance.course_id].append(performance)
     
     enrolled_courses = []
     weak_topics_summary = {}
     
     for enrollment in enrollments:
-        course = db.query(models.Course).filter(models.Course.id == enrollment.course_id).first()
-        if not course:
-            continue
-        
-        # Get weak topics count
-        weak_count = (
-            db.query(models.TopicPerformance)
-            .filter(
-                models.TopicPerformance.student_id == current_user.id,
-                models.TopicPerformance.course_id == course.id,
-                models.TopicPerformance.is_weak_topic == True
-            )
-            .count()
-        )
-        
-        # Calculate progress
-        total_weeks = (
-            db.query(models.Syllabus)
-            .filter(
-                models.Syllabus.course_id == course.id,
-                models.Syllabus.is_active == True
-            )
-            .count()
-        )
-        
-        completed_weeks = (
-            db.query(models.TopicPerformance)
-            .filter(
-                models.TopicPerformance.student_id == current_user.id,
-                models.TopicPerformance.course_id == course.id,
-                models.TopicPerformance.mastery_level.in_(["proficient", "mastered"])
-            )
-            .count()
-        )
+        course = enrollment.course
+        performances = performance_by_course[course.id]
+        weak_count = sum(1 for p in performances if p.is_weak_topic)
+        total_weeks = weeks_by_course.get(course.id, 0)
+        completed_weeks = sum(1 for p in performances if p.mastery_level in COMPLETED_LEVELS)
         
         progress = (completed_weeks / total_weeks * 100) if total_weeks > 0 else 0
-        
-        lecturer_name = None
-        if course.lecturer_id:
-            lecturer = db.query(models.User).filter(models.User.id == course.lecturer_id).first()
-            lecturer_name = lecturer.full_name if lecturer else None
         
         enrolled_courses.append(EnrolledCourseItem(
             course_id=course.id,
             code=course.code,
             name=course.name,
-            lecturer_name=lecturer_name,
+            lecturer_name=course.lecturer.full_name if course.lecturer else None,
             progress_percent=progress,
             weak_topics_count=weak_count
         ))
@@ -344,7 +344,12 @@ def get_student_course_detail(
             detail="You are not enrolled in this course"
         )
     
-    course = db.query(models.Course).filter(models.Course.id == course_id).first()
+    course = (
+        db.query(models.Course)
+        .options(joinedload(models.Course.lecturer).load_only(models.User.full_name))
+        .filter(models.Course.id == course_id)
+        .first()
+    )
     if not course:
         raise HTTPException(status_code=404, detail="Course not found")
     
@@ -359,33 +364,38 @@ def get_student_course_detail(
         .all()
     )
     
+    # The student's results and the approved materials, one query each for the whole course
+    performances = (
+        db.query(models.TopicPerformance)
+        .filter(
+            models.TopicPerformance.student_id == current_user.id,
+            models.TopicPerformance.course_id == course_id
+        )
+        .all()
+    )
+    performance_by_week = {p.week_number: p for p in performances}
+    approved_mappings = (
+        db.query(models.MaterialTopic)
+        .options(LOAD_MATERIAL_SUMMARY)
+        .filter(
+            models.MaterialTopic.course_id == course_id,
+            models.MaterialTopic.approved_by_lecturer == True
+        )
+        .order_by(models.MaterialTopic.id)
+        .all()
+    )
+    mappings_by_week = defaultdict(list)
+    for mapping in approved_mappings:
+        mappings_by_week[mapping.week_number].append(mapping)
+    
     weekly_progress = []
     weak_topics = []
     total_score = 0
     scored_weeks = 0
     
     for entry in syllabus_entries:
-        # Get performance for this week
-        performance = (
-            db.query(models.TopicPerformance)
-            .filter(
-                models.TopicPerformance.student_id == current_user.id,
-                models.TopicPerformance.course_id == course_id,
-                models.TopicPerformance.week_number == entry.week_number
-            )
-            .first()
-        )
-        
-        # Get materials count for this week
-        materials_count = (
-            db.query(models.MaterialTopic)
-            .filter(
-                models.MaterialTopic.course_id == course_id,
-                models.MaterialTopic.week_number == entry.week_number,
-                models.MaterialTopic.approved_by_lecturer == True
-            )
-            .count()
-        )
+        performance = performance_by_week.get(entry.week_number)
+        week_mappings = mappings_by_week[entry.week_number]
         
         if performance:
             status_str = performance.mastery_level
@@ -398,18 +408,8 @@ def get_student_course_detail(
             scored_weeks += 1
             
             if performance.is_weak_topic:
-                # Get recommended materials
-                recommended = (
-                    db.query(models.Material)
-                    .join(models.MaterialTopic)
-                    .filter(
-                        models.MaterialTopic.course_id == course_id,
-                        models.MaterialTopic.week_number == entry.week_number,
-                        models.MaterialTopic.approved_by_lecturer == True
-                    )
-                    .limit(3)
-                    .all()
-                )
+                # Recommend three of the week's materials, each one once
+                recommended = list({m.material_id: m.material for m in week_mappings}.values())[:3]
                 
                 weak_topics.append(WeakTopicItem(
                     week_number=entry.week_number,
@@ -437,16 +437,9 @@ def get_student_course_detail(
             topic=entry.topic,
             status=status_str,
             score=score,
-            materials_count=materials_count
+            materials_count=len(week_mappings)
         ))
     
-    # Get lecturer name
-    lecturer_name = None
-    if course.lecturer_id:
-        lecturer = db.query(models.User).filter(models.User.id == course.lecturer_id).first()
-        lecturer_name = lecturer.full_name if lecturer else None
-    
-    # Count materials accessed (distinct materials viewed in this course)
     # Count materials accessed (distinct materials viewed in this course AND in syllabus)
     materials_accessed = (
         db.query(models.ActivityLog.resource_id)
@@ -465,51 +458,26 @@ def get_student_course_detail(
         .count()
     )
     
-    total_materials = (
-        db.query(models.MaterialTopic)
-        .filter(
-            models.MaterialTopic.course_id == course_id,
-            models.MaterialTopic.approved_by_lecturer == True
-        )
-        .count()
-    )
-    
     # Calculate overall score as percentage (0-100)
     overall_score = ((total_score / scored_weeks) * 100) if scored_weeks > 0 else 0
     
     # Calculate aggregate stats for UX
-    total_attempts = (
-        db.query(func.sum(models.TopicPerformance.total_attempts))
-        .filter(
-            models.TopicPerformance.student_id == current_user.id,
-            models.TopicPerformance.course_id == course_id
-        )
-        .scalar() or 0
-    )
-    
-    weeks_completed = (
-        db.query(models.TopicPerformance)
-        .filter(
-            models.TopicPerformance.student_id == current_user.id,
-            models.TopicPerformance.course_id == course_id,
-            models.TopicPerformance.mastery_level.in_(["proficient", "mastered"])
-        )
-        .count()
-    )
+    total_attempts = sum(p.total_attempts for p in performances)
+    weeks_completed = sum(1 for p in performances if p.mastery_level in COMPLETED_LEVELS)
     
     return CourseDetailResponse(
         course_id=course.id,
         course_name=course.name,
         course_code=course.code,
-        lecturer_name=lecturer_name,
+        lecturer_name=course.lecturer.full_name if course.lecturer else None,
         weekly_progress=weekly_progress,
         weak_topics=weak_topics,
         overall_score=round(overall_score, 1),
-        total_attempts=int(total_attempts),
+        total_attempts=total_attempts,
         weeks_attempted=scored_weeks,  # scored_weeks = weeks with any performance data
         weeks_completed=weeks_completed,
         materials_accessed=materials_accessed,
-        total_materials=total_materials
+        total_materials=len(approved_mappings)
     )
 
 

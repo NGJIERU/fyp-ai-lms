@@ -2,6 +2,7 @@
 Tests for a course's materials: list, download, upload, edit and delete.
 """
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -609,3 +610,74 @@ def test_lecturer_dashboard_figures_and_query_count(client, db, course, other_co
     assert many["courses"][-1]["at_risk_students"] == 2
     assert len(many["context_bundles"]) == 8
     assert queries_for_many == queries_for_one
+
+
+def test_student_pages_figures_and_query_count(client, db, course, student, lecturer):
+    def get(path):
+        response = client.get(f"/api/v1/{path}", headers=headers(student))
+        assert response.status_code == 200
+        return response.json()
+
+    def add_weeks(course, weeks):
+        for week in weeks:
+            db.add(Syllabus(course_id=course.id, week_number=week, topic=f"Topic {week}", created_by=lecturer.id))
+            db.add(TopicPerformance(student_id=student.id, course_id=course.id, week_number=week,
+                                    total_attempts=2, average_score=40 if week % 2 else 80,
+                                    is_weak_topic=bool(week % 2),
+                                    mastery_level="learning" if week % 2 else "proficient"))
+            add_material(db, course, f"Web {week}", url="https://example.com", week=week, quality_score=0.9)
+        db.commit()
+
+    pages = {
+        "dashboard": "dashboard/student",
+        "course": f"dashboard/student/course/{course.id}",
+        "feed": f"recommendations/personalized?course_id={course.id}",
+    }
+    add_weeks(course, [1, 2])
+    get(pages["feed"])  # the first visit also saves each material's embedding
+    before = {name: count_queries(db, lambda: get(path)) for name, path in pages.items()}
+
+    add_weeks(course, [3, 4, 5, 6])
+    extra = Course(code="EX1", name="Extra", lecturer_id=lecturer.id)
+    db.add(extra)
+    db.commit()
+    db.add(StudentEnrollment(student_id=student.id, course_id=extra.id, is_active=True))
+    add_weeks(extra, [1, 2, 3, 4])
+    get(pages["feed"])
+    after = {name: count_queries(db, lambda: get(path)) for name, path in pages.items()}
+
+    dashboard, detail, feed = (before[name][0] for name in pages)
+    assert [
+        (c["code"], c["lecturer_name"], c["progress_percent"], c["weak_topics_count"])
+        for c in dashboard["enrolled_courses"]
+    ] == [("DS101", lecturer.full_name, 50.0, 1)]
+    assert [(w["week_number"], w["status"], w["score"], w["materials_count"]) for w in detail["weekly_progress"]] == [
+        (1, "learning", 0.4, 1),
+        (2, "proficient", 0.8, 1),
+    ]
+    assert [m["title"] for m in detail["weak_topics"][0]["recommended_materials"]] == ["Web 1"]
+    assert (detail["total_attempts"], detail["weeks_completed"], detail["total_materials"]) == (4, 1, 2)
+    assert detail["overall_score"] == 60.0
+    assert len(feed["recommendations"]) == 2
+    assert [c["code"] for c in after["dashboard"][0]["enrolled_courses"]] == ["DS101", "EX1"]
+    assert len(after["course"][0]["weekly_progress"]) == 6
+    for name in pages:
+        assert after[name][1] == before[name][1], name
+
+
+@pytest.mark.parametrize(
+    "average, weak, boost, reasons",
+    [
+        (35, True, 0.4, ["Weak topic (avg 35%)."]),
+        (55, True, 0.325, ["Weak topic (avg 55%)."]),
+        (65, False, 0.275, ["Room to improve (avg 65%)."]),
+        (90, False, 0, []),
+    ],
+)
+def test_smart_feed_puts_lower_scores_first(average, weak, boost, reasons):
+    performance = TopicPerformance(total_attempts=3, average_score=average, is_weak_topic=weak)
+
+    score, given = RecommendationEngine()._apply_personalization(0.5, performance, datetime.now(timezone.utc))
+
+    assert score == pytest.approx(0.5 + boost)
+    assert given == reasons
