@@ -81,7 +81,7 @@ function getSourceBadgeColor(source: string): string {
 }
 
 function ScoreBar({ label, score, color }: { label: string; score: number; color: string }) {
-  const percentage = Math.round(score * 100);
+  const percentage = Math.min(100, Math.round(score * 100)); // boosts can push a match above 1
   return (
     <div className="flex items-center gap-2">
       <span className="text-xs text-gray-500 w-16">{label}</span>

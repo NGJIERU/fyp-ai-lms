@@ -64,6 +64,24 @@ class RecommendationEngine:
         self.embedding_cache = embedding_cache or get_embedding_cache()
         self.quality_scorer = quality_scorer or get_quality_scorer()
     
+    def _get_candidate_materials(self, db: Session, course_id: int, min_quality: float) -> List[Material]:
+        """
+        Materials good enough to recommend in a course. Uploaded files are private
+        to the courses they were added to.
+        """
+        return (
+            db.query(Material)
+            .filter(
+                Material.quality_score >= min_quality,
+                Material.file_path.is_(None)
+                | Material.topics.any(
+                    (MaterialTopic.course_id == course_id)
+                    & (MaterialTopic.approved_by_lecturer == True)
+                )
+            )
+            .all()
+        )
+
     def recommend_for_topic(
         self,
         db: Session,
@@ -72,7 +90,9 @@ class RecommendationEngine:
         top_k: int = DEFAULT_TOP_K,
         min_similarity: float = MIN_SIMILARITY_THRESHOLD,
         min_quality: float = MIN_QUALITY_THRESHOLD,
-        exclude_approved: bool = True
+        exclude_approved: bool = True,
+        syllabus: Optional[Syllabus] = None,
+        materials: Optional[List[Material]] = None
     ) -> List[Dict[str, Any]]:
         """
         Generate material recommendations for a specific syllabus topic.
@@ -85,20 +105,23 @@ class RecommendationEngine:
             min_similarity: Minimum similarity threshold
             min_quality: Minimum quality score threshold
             exclude_approved: Whether to exclude already approved materials
+            syllabus: The week's active syllabus entry, if already loaded
+            materials: The candidate materials, if already loaded
             
         Returns:
             List of recommendation dictionaries with material and scores
         """
         # Get syllabus entry
-        syllabus = (
-            db.query(Syllabus)
-            .filter(
-                Syllabus.course_id == course_id,
-                Syllabus.week_number == week_number,
-                Syllabus.is_active == True
+        if syllabus is None:
+            syllabus = (
+                db.query(Syllabus)
+                .filter(
+                    Syllabus.course_id == course_id,
+                    Syllabus.week_number == week_number,
+                    Syllabus.is_active == True
+                )
+                .first()
             )
-            .first()
-        )
         
         if not syllabus:
             logger.warning(f"No active syllabus found for course {course_id}, week {week_number}")
@@ -111,35 +134,20 @@ class RecommendationEngine:
         )
         
         # Get candidate materials
-        materials_query = db.query(Material).filter(
-            Material.quality_score >= min_quality
-        )
-
-        # Uploaded files are private to the courses they were added to
-        materials_query = materials_query.filter(
-            Material.file_path.is_(None)
-            | Material.topics.any(
-                (MaterialTopic.course_id == course_id)
-                & (MaterialTopic.approved_by_lecturer == True)
-            )
-        )
+        if materials is None:
+            materials = self._get_candidate_materials(db, course_id, min_quality)
         
         # Exclude already approved materials if requested
         if exclude_approved:
-            approved_ids = (
-                db.query(MaterialTopic.material_id)
-                .filter(
+            approved_ids = {
+                material_id
+                for (material_id,) in db.query(MaterialTopic.material_id).filter(
                     MaterialTopic.course_id == course_id,
                     MaterialTopic.week_number == week_number,
                     MaterialTopic.approved_by_lecturer == True
                 )
-                .subquery()
-            )
-            materials_query = materials_query.filter(
-                ~Material.id.in_(approved_ids)
-            )
-        
-        materials = materials_query.all()
+            }
+            materials = [m for m in materials if m.id not in approved_ids]
         
         if not materials:
             logger.info(f"No candidate materials found for course {course_id}, week {week_number}")
@@ -456,7 +464,7 @@ class RecommendationEngine:
             reasons.append("No attempts recorded for this topic yet.")
             return adjusted_score, reasons
 
-        avg_score = performance.average_score or 0.0
+        avg_score = (performance.average_score or 0.0) / 100  # stored as 0-100
         mastery_gap = max(0.0, self.TARGET_MASTERY - avg_score)
 
         if performance.is_weak_topic or mastery_gap > 0.1:
@@ -465,7 +473,8 @@ class RecommendationEngine:
                 0.2 + mastery_gap * 0.5
             )
             adjusted_score += gap_boost
-            reasons.append(f"Weak topic (avg {(avg_score * 100):.0f}%).")
+            label = "Weak topic" if performance.is_weak_topic else "Room to improve"
+            reasons.append(f"{label} (avg {(avg_score * 100):.0f}%).")
 
         if performance.total_attempts == 0:
             adjusted_score += self.PERSONALIZATION_NEW_TOPIC_BOOST / 2
@@ -513,6 +522,7 @@ class RecommendationEngine:
             return []
 
         performance_map = self._get_student_topic_performance_map(db, student_id, course_id)
+        materials = self._get_candidate_materials(db, course_id, self.MIN_QUALITY_THRESHOLD)
         now = datetime.now(timezone.utc)
         personalized_recs: List[Dict[str, Any]] = []
         seen_material_ids = set()
@@ -523,7 +533,9 @@ class RecommendationEngine:
                 course_id=course_id,
                 week_number=entry.week_number,
                 top_k=per_week * 2,
-                exclude_approved=False
+                exclude_approved=False,
+                syllabus=entry,
+                materials=materials
             )
 
             if not base_recs:
