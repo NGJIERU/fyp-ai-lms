@@ -4,36 +4,11 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { apiFetch } from "@/lib/api";
-
-type EnrolledCourse = {
-  course_id: number;
-  code: string;
-  name: string;
-  lecturer_name?: string | null;
-  progress_percent: number;
-  weak_topics_count: number;
-};
-
-type RecentActivity = {
-  action: string;
-  resource_type?: string | null;
-  created_at?: string | null;
-};
-
-type StudentDashboardResponse = {
-  student_id: number;
-  student_name: string;
-  enrolled_courses: EnrolledCourse[];
-  recent_activity: RecentActivity[];
-  weak_topics_summary: Record<string, number>;
-  total_study_time_hours: number;
-  total_study_time_seconds: number;
-};
+import { fetchStudentDashboard, type EnrolledCourse, type StudentDashboard } from "@/lib/studentDashboard";
 
 export default function StudentDashboardPage() {
   const router = useRouter();
-  const [data, setData] = useState<StudentDashboardResponse | null>(null);
+  const [data, setData] = useState<StudentDashboard | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,30 +19,23 @@ export default function StudentDashboardPage() {
       return;
     }
 
-    const controller = new AbortController();
+    let cancelled = false;
 
-    async function loadDashboard() {
+    async function loadDashboard(token: string) {
       try {
-        const payload = await apiFetch<StudentDashboardResponse>(
-          "/api/v1/dashboard/student",
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-            signal: controller.signal,
-          }
-        );
-        setData(payload);
-      } catch (err: any) {
-        if (err.name === "AbortError") return;
-        setError(err.message ?? "Unable to load student dashboard");
+        const payload = await fetchStudentDashboard(token);
+        if (!cancelled) setData(payload);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Unable to load student dashboard");
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     }
 
-    loadDashboard();
-    return () => controller.abort();
+    loadDashboard(token);
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   const totalWeakTopics = useMemo(() => {
