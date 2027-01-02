@@ -10,7 +10,7 @@ API endpoints, one module per area.
 - `courses.py`: Create, read, update and delete courses; enroll and remove students.
 - `dashboard.py`: Student and lecturer dashboards, course detail, self-enrollment and class analytics.
 - `lecturer_materials.py`: Lecturer file or URL upload, with AI analysis of a URL.
-- `materials.py`: Start crawls; list, search, approve and rate materials.
+- `materials.py`: Start crawls; list, search, approve and rate materials; open an uploaded file.
 - `recommendations.py`: Weekly and personalised recommendations, study bundles, auto-mapping and approvals.
 - `syllabus.py`: Weekly syllabus entries with version history.
 - `tutor.py`: AI tutor: explain, chat, hints, quizzes, answer checking, weak topics and history.

@@ -20,3 +20,6 @@ Final_Year_Project_Report*
 backend/.env
 backend/.env.backup
 *.env.backup
+
+# Files uploaded to courses
+backend/uploads/course_materials/

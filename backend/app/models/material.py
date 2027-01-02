@@ -5,6 +5,7 @@ from sqlalchemy import Column, Integer, String, Text, Float, Boolean, ForeignKey
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from sqlalchemy.types import JSON
+from app.core.config import settings
 from app.core.database import Base
 import hashlib
 
@@ -59,6 +60,13 @@ class Material(Base):
         Index('ix_materials_uploaded_by', 'uploaded_by'),
         CheckConstraint('quality_score >= 0.0 AND quality_score <= 1.0', name='check_quality_score_range'),
     )
+
+    @property
+    def link(self):
+        """Address that opens the material. Uploaded files need a login, see GET /materials/{id}/file."""
+        if self.file_path:
+            return f"{settings.API_V1_STR}/materials/{self.id}/file"
+        return self.url
 
     @staticmethod
     def generate_content_hash(text: str) -> str:

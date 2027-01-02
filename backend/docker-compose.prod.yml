@@ -32,8 +32,7 @@ services:
     volumes:
       # Uploaded files must survive rebuilds.
       - lecturer-materials:/app/media/lecturer_materials
-      # course_materials.py hardcodes this path, so the container uses it too.
-      - course-materials:/Users/jieru_0901/fyp_antigravity_5Dec_py/uploads/course_materials
+      - course-materials:/app/uploads/course_materials
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/v1/health"]
       interval: 30s

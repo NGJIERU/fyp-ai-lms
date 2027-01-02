@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import MaterialLink from "@/components/materials/MaterialLink";
 import { 
   PlayCircleIcon, 
   DocumentTextIcon, 
@@ -155,13 +156,11 @@ export default function BundleCard({
           {/* Materials List */}
           <div className="space-y-2">
             {materials.map((material) => (
-              <a
+              <MaterialLink
                 key={material.id}
-                href={material.url}
-                target="_blank"
-                rel="noreferrer"
+                url={material.url}
                 onClick={() => onMaterialClick(material.id)}
-                className="flex items-center gap-3 p-3 rounded-lg border border-gray-100 hover:border-indigo-200 hover:bg-indigo-50/50 transition-all group"
+                className="flex w-full items-center gap-3 p-3 rounded-lg border border-gray-100 hover:border-indigo-200 hover:bg-indigo-50/50 transition-all group"
               >
                 <div className="p-1.5 rounded-md bg-gray-50 group-hover:bg-white transition-colors">
                   {getMaterialIcon(material.type, material.source)}
@@ -177,7 +176,7 @@ export default function BundleCard({
                 </div>
                 
                 <ArrowTopRightOnSquareIcon className="w-4 h-4 text-gray-300 group-hover:text-indigo-500 transition-colors" />
-              </a>
+              </MaterialLink>
             ))}
           </div>
         </div>

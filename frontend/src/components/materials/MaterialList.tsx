@@ -1,140 +1,88 @@
 "use client";
 
 import { useState, useEffect } from 'react';
+import { apiDownload, apiFetch, saveFile } from '@/lib/api';
+import type { MeResponse } from '@/hooks/useRequireRole';
 import MaterialCard from './MaterialCard';
 import MaterialPreview from './MaterialPreview';
+import type { Material } from './types';
 import { MagnifyingGlassIcon } from '@heroicons/react/20/solid';
-
-interface Material {
-    id: number;
-    title: string;
-    description: string | null;
-    file_name: string;
-    file_size: number;
-    content_type: string;
-    uploaded_at: string;
-    updated_at: string;
-    uploader_name: string | null;
-    download_count: number;
-    view_count: number;
-    last_downloaded_at: string | null;
-    material_type?: string;
-    source?: string;
-}
 
 interface MaterialListProps {
     courseId: number;
+    user: MeResponse;
+    weekNumber: number;
     refreshTrigger?: number;
-    weekNumber?: number;
 }
 
-export default function MaterialList({ courseId, refreshTrigger, weekNumber }: MaterialListProps) {
-    const [materials, setMaterials] = useState<Material[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
+function errorText(err: unknown, fallback: string) {
+    return err instanceof Error ? err.message : fallback;
+}
+
+export default function MaterialList({ courseId, user, weekNumber, refreshTrigger }: MaterialListProps) {
+    const materialsPath = `/api/v1/courses/${courseId}/materials`;
+    const listPath = `${materialsPath}?week_number=${weekNumber}`;
+
+    // The last finished request. It is still loading while this is for another week.
+    const [result, setResult] = useState<{ path: string; materials: Material[]; error: string | null } | null>(null);
+    const [reloadCount, setReloadCount] = useState(0);
     const [previewMaterial, setPreviewMaterial] = useState<Material | null>(null);
     const [searchQuery, setSearchQuery] = useState('');
 
     useEffect(() => {
-        fetchMaterials();
-    }, [courseId, refreshTrigger, weekNumber]);
+        let cancelled = false;
 
-    const fetchMaterials = async () => {
-        try {
-            setLoading(true);
-            setError(null);
-            const token = localStorage.getItem('token');
-
-            let url = `${process.env.NEXT_PUBLIC_API_BASE_URL || ""}/courses/${courseId}/materials`;
-            if (weekNumber) {
-                url += `?week_number=${weekNumber}`;
-            }
-
-            const response = await fetch(url, {
-                headers: {
-                    'Authorization': `Bearer ${token}`
+        apiFetch<Material[]>(listPath)
+            .then(materials => {
+                if (!cancelled) setResult({ path: listPath, materials, error: null });
+            })
+            .catch(err => {
+                if (!cancelled) {
+                    setResult({ path: listPath, materials: [], error: errorText(err, 'Failed to load materials') });
                 }
             });
 
-            if (response.status === 401) {
-                window.location.href = '/login';
-                throw new Error('Authentication expired. Please logging in again.');
-            }
+        return () => {
+            cancelled = true;
+        };
+    }, [listPath, refreshTrigger, reloadCount]);
 
-            if (!response.ok) {
-                throw new Error('Failed to fetch materials');
-            }
-
-            const data = await response.json();
-            setMaterials(data);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : 'Failed to load materials');
-        } finally {
-            setLoading(false);
-        }
-    };
+    const loading = result?.path !== listPath;
+    const materials = result?.materials ?? [];
+    const error = result?.error;
+    const reload = () => setReloadCount(count => count + 1);
 
     const handleDownload = async (material: Material) => {
         try {
-            const token = localStorage.getItem('token');
-            const response = await fetch(
-                `${process.env.NEXT_PUBLIC_API_BASE_URL || ""}/courses/${courseId}/materials/${material.id}/download`,
-                {
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    }
-                }
-            );
-
-            if (!response.ok) {
-                throw new Error('Download failed');
-            }
-
-            const blob = await response.blob();
-            const url = window.URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = material.file_name;
-            document.body.appendChild(a);
-            a.click();
-            window.URL.revokeObjectURL(url);
-            document.body.removeChild(a);
+            const blob = await apiDownload(`${materialsPath}/${material.id}/download`);
+            saveFile(blob, material.file_name ?? material.title);
 
             // Refresh to update download count
-            fetchMaterials();
+            reload();
         } catch (err) {
-            alert('Failed to download file');
+            alert(errorText(err, 'Failed to download file'));
         }
     };
 
-    const handleDelete = async (materialId: number) => {
-        if (!confirm('Are you sure you want to delete this material?')) return;
+    const handleDelete = async (material: Material) => {
+        if (!confirm(`Delete "${material.title}"? This cannot be undone.`)) return;
 
         try {
-            const token = localStorage.getItem('token');
-            const response = await fetch(
-                `${process.env.NEXT_PUBLIC_API_BASE_URL || ""}/courses/${courseId}/materials/${materialId}`,
-                {
-                    method: 'DELETE',
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    }
-                }
-            );
-
-            if (!response.ok) {
-                throw new Error('Delete failed');
-            }
-
-            fetchMaterials();
+            await apiFetch(`${materialsPath}/${material.id}`, { method: 'DELETE' });
+            reload();
         } catch (err) {
-            alert('Failed to delete material');
+            alert(errorText(err, 'Failed to delete material'));
         }
     };
+
+    // Same rule as the backend: only uploaded files, by their uploader or an admin
+    const canDelete = (material: Material) =>
+        material.material_type === 'uploaded' &&
+        (user.role === 'super_admin' || (user.role === 'lecturer' && material.uploaded_by === user.id));
 
     const filteredMaterials = materials.filter(material =>
         material.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        material.file_name.toLowerCase().includes(searchQuery.toLowerCase())
+        material.file_name?.toLowerCase().includes(searchQuery.toLowerCase())
     );
 
     if (loading) {
@@ -204,7 +152,7 @@ export default function MaterialList({ courseId, refreshTrigger, weekNumber }: M
                     </svg>
                     <h3 className="mt-2 text-sm font-semibold text-gray-900">No materials</h3>
                     <p className="mt-1 text-sm text-gray-500">
-                        {searchQuery ? 'No materials match your search' : 'Get started by uploading a material'}
+                        {searchQuery ? 'No materials match your search' : 'Nothing has been added for this week yet'}
                     </p>
                 </div>
             ) : (
@@ -214,7 +162,7 @@ export default function MaterialList({ courseId, refreshTrigger, weekNumber }: M
                             key={material.id}
                             material={material}
                             onDownload={() => handleDownload(material)}
-                            onDelete={() => handleDelete(material.id)}
+                            onDelete={canDelete(material) ? () => handleDelete(material) : undefined}
                             onPreview={() => setPreviewMaterial(material)}
                         />
                     ))}

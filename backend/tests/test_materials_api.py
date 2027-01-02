@@ -6,7 +6,7 @@ from fastapi import status
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.models import User, Course, Material, MaterialTopic
+from app.models import User, Course, Material, MaterialTopic, StudentEnrollment
 from app.models.user import UserRole
 from app.core import security
 from app.core.config import settings
@@ -150,6 +150,7 @@ class TestMaterialsAPI:
             approved_by=lecturer.id,
         )
         db.add(topic)
+        db.add(StudentEnrollment(student_id=student.id, course_id=course.id, is_active=True))
         db.commit()
 
         token = get_auth_token(client, "stud_mat_week@test.com", "pass123")

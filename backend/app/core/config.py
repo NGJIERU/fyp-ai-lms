@@ -1,5 +1,8 @@
+from pathlib import Path
 from pydantic_settings import BaseSettings
 from typing import List, Optional
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "AI-Powered LMS"
@@ -20,6 +23,11 @@ class Settings(BaseSettings):
     # Runs submitted Python code on this machine WITHOUT a sandbox.
     # Only turn on for local development, never on a public server.
     ENABLE_CODE_EXECUTION: bool = False
+
+    # Where files uploaded to a course are kept
+    COURSE_MATERIALS_DIR: str = str(BACKEND_DIR / "uploads" / "course_materials")
+    # Where files from the lecturer upload page are kept
+    LECTURER_MATERIALS_DIR: str = str(BACKEND_DIR / "media" / "lecturer_materials")
 
     # AI / LLM settings
     # OpenAI (legacy - can be removed)
