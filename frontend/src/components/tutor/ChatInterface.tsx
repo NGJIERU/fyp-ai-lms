@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import MaterialLink from "@/components/materials/MaterialLink";
 
 export type ChatMessage = {
     role: "user" | "assistant";
@@ -117,11 +118,9 @@ export default function ChatInterface({ courseId, initialMessage, onClose }: Cha
                                     <p className="mb-2 font-semibold uppercase opacity-70 tracking-wider text-[10px]">Sources Used:</p>
                                     <div className="flex flex-wrap gap-2">
                                         {msg.sources.map((src, i) => (
-                                            <a
+                                            <MaterialLink
                                                 key={i}
-                                                href={src.url || "#"}
-                                                target="_blank"
-                                                rel="noreferrer"
+                                                url={src.url}
                                                 className={`group flex items-center space-x-1.5 rounded-md border px-2 py-1 transition-all ${msg.role === "user"
                                                     ? "border-indigo-400 bg-indigo-700/50 hover:bg-indigo-700"
                                                     : "border-gray-200 bg-white hover:border-indigo-300 hover:shadow-sm"
@@ -137,7 +136,7 @@ export default function ChatInterface({ courseId, initialMessage, onClose }: Cha
                                                     }`}>
                                                     {src.title}
                                                 </span>
-                                            </a>
+                                            </MaterialLink>
                                         ))}
                                     </div>
                                 </div>

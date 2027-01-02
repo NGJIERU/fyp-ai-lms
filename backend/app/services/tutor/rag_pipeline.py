@@ -115,7 +115,7 @@ class RAGPipeline:
                 "content": content,
                 "source": material.source,
                 "title": material.title,
-                "url": material.url,
+                "url": material.link,
                 "type": material.type,
                 "similarity": item["similarity"],
                 "material_id": material.id

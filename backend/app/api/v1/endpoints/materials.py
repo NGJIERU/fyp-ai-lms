@@ -135,16 +135,17 @@ def get_course_week_materials(
     current_user: models.User = Depends(deps.get_current_active_user),
 ):
     """
-    Get materials mapped to a specific course week.
+    Get materials mapped to a specific course week, for people on that course.
+    Students only see materials the lecturer has approved.
     """
-    topics = (
-        db.query(models.MaterialTopic)
-        .filter(
-            models.MaterialTopic.course_id == course_id,
-            models.MaterialTopic.week_number == week_number
-        )
-        .all()
+    deps.get_course_for_member(db, course_id, current_user)
+    query = db.query(models.MaterialTopic).filter(
+        models.MaterialTopic.course_id == course_id,
+        models.MaterialTopic.week_number == week_number
     )
+    if current_user.role == models.UserRole.STUDENT:
+        query = query.filter(models.MaterialTopic.approved_by_lecturer == True)
+    topics = query.all()
     
     # Format response
     results = []
@@ -156,6 +157,29 @@ def get_course_week_materials(
         results.append(schemas.material.MaterialTopicRead(**topic_dict))
         
     return results
+
+@router.get("/{material_id}/file")
+def open_material_file(
+    material_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(deps.get_current_active_user),
+):
+    """
+    Get an uploaded file. Only for people on a course it belongs to, its uploader and admins.
+    """
+    material = db.query(models.Material).filter(models.Material.id == material_id).first()
+    if not material:
+        raise HTTPException(status_code=404, detail="Material not found")
+    if not deps.can_open_file(db, material, current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This file is only for people on its course"
+        )
+    response = deps.material_file_response(material)
+    material.view_count += 1
+    db.commit()
+    return response
+
 
 @router.post("/{material_id}/approve", response_model=schemas.material.MaterialTopicRead)
 def approve_material(
@@ -172,6 +196,12 @@ def approve_material(
     material = db.query(models.Material).filter(models.Material.id == material_id).first()
     if not material:
         raise HTTPException(status_code=404, detail="Material not found")
+    deps.get_course_for_member(db, topic_create.course_id, current_user)
+    if material.file_path and not deps.can_open_file(db, material, current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This file belongs to another course"
+        )
         
     # Check if mapping already exists
     existing = (

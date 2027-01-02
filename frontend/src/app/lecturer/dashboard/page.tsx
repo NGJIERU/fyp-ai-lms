@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { apiFetch } from "@/lib/api";
+import MaterialLink from "@/components/materials/MaterialLink";
 
 type LecturerCourseStats = {
   course_id: number;
@@ -489,17 +490,15 @@ function StudyBundlesSection({
                       </p>
                       <div className="mt-1 flex flex-wrap gap-1">
                         {bundle.materials.slice(0, 3).map((mat) => (
-                          <a
+                          <MaterialLink
                             key={mat.id}
-                            href={mat.url}
-                            target="_blank"
-                            rel="noreferrer"
+                            url={mat.url}
                             className="inline-flex items-center gap-1 text-[0.65rem] bg-gray-100 hover:bg-indigo-100 text-gray-600 hover:text-indigo-700 px-2 py-0.5 rounded transition-colors"
                             title={mat.title}
                           >
                             <span className="truncate max-w-[100px]">{mat.title}</span>
                             <span className="text-gray-400">↗</span>
-                          </a>
+                          </MaterialLink>
                         ))}
                         {bundle.materials.length > 3 && (
                           <span className="text-[0.65rem] text-gray-400 px-1">

@@ -2,7 +2,7 @@
 API endpoints for Student and Lecturer Dashboards
 """
 from fastapi import APIRouter, Depends, HTTPException, status, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 from sqlalchemy import func, desc
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field
@@ -420,7 +420,7 @@ def get_student_course_detail(
                         MaterialItem(
                             id=m.id,
                             title=m.title,
-                            url=m.url,
+                            url=m.link,
                             source=m.source,
                             type=m.type,
                             quality_score=m.quality_score
@@ -581,29 +581,64 @@ def get_lecturer_dashboard(
         .all()
     )
     
+    course_ids = [course.id for course in courses]
+
+    # Each figure is one query for all courses together: {course_id: value}
+    enrolled_by_course = dict(
+        db.query(models.StudentEnrollment.course_id, func.count())
+        .filter(
+            models.StudentEnrollment.course_id.in_(course_ids),
+            models.StudentEnrollment.is_active == True
+        )
+        .group_by(models.StudentEnrollment.course_id)
+        .all()
+    )
+    avg_score_by_course = dict(
+        db.query(models.TopicPerformance.course_id, func.avg(models.TopicPerformance.average_score))
+        .filter(models.TopicPerformance.course_id.in_(course_ids))
+        .group_by(models.TopicPerformance.course_id)
+        .all()
+    )
+    # At-risk students: average score < 60% with at least 1 attempt
+    at_risk_students = (
+        db.query(models.TopicPerformance.course_id)
+        .join(models.StudentEnrollment,
+              (models.StudentEnrollment.student_id == models.TopicPerformance.student_id) &
+              (models.StudentEnrollment.course_id == models.TopicPerformance.course_id))
+        .filter(
+            models.TopicPerformance.course_id.in_(course_ids),
+            models.TopicPerformance.total_attempts > 0,
+            models.StudentEnrollment.is_active == True
+        )
+        .group_by(models.TopicPerformance.course_id, models.TopicPerformance.student_id)
+        .having(func.avg(models.TopicPerformance.average_score) < 60)
+        .subquery()
+    )
+    at_risk_by_course = dict(
+        db.query(at_risk_students.c.course_id, func.count())
+        .group_by(at_risk_students.c.course_id)
+        .all()
+    )
+    # {(course_id, approved): number of materials}
+    material_counts = {
+        (course_id, approved): count
+        for course_id, approved, count in db.query(
+            models.MaterialTopic.course_id, models.MaterialTopic.approved_by_lecturer, func.count()
+        )
+        .filter(models.MaterialTopic.course_id.in_(course_ids))
+        .group_by(models.MaterialTopic.course_id, models.MaterialTopic.approved_by_lecturer)
+        .all()
+    }
+
     course_stats: List[LecturerCourseStats] = []
     total_students = 0
     total_pending = 0
     
     for course in courses:
-        # Count enrolled students
-        enrolled = (
-            db.query(models.StudentEnrollment)
-            .filter(
-                models.StudentEnrollment.course_id == course.id,
-                models.StudentEnrollment.is_active == True
-            )
-            .count()
-        )
+        enrolled = enrolled_by_course.get(course.id, 0)
         total_students += enrolled
         
-        # Calculate average class score
-        avg_score_result = (
-            db.query(func.avg(models.TopicPerformance.average_score))
-            .filter(models.TopicPerformance.course_id == course.id)
-            .scalar()
-        )
-        
+        avg_score_result = avg_score_by_course.get(course.id)
         if avg_score_result is None:
             avg_score = 0.0
         else:
@@ -615,46 +650,7 @@ def get_lecturer_dashboard(
             
             avg_score = min(max(final_percent, 0.0), 100.0)
         
-        # Count at-risk students (avg score < 60% with at least 1 attempt)
-        # Subquery to get each student's average score across all their topic performances
-        at_risk_subquery = (
-            db.query(
-                models.TopicPerformance.student_id,
-                func.avg(models.TopicPerformance.average_score).label('student_avg')
-            )
-            .join(models.StudentEnrollment, 
-                  (models.StudentEnrollment.student_id == models.TopicPerformance.student_id) &
-                  (models.StudentEnrollment.course_id == models.TopicPerformance.course_id))
-            .filter(
-                models.TopicPerformance.course_id == course.id,
-                models.TopicPerformance.total_attempts > 0,
-                models.StudentEnrollment.is_active == True
-            )
-            .group_by(models.TopicPerformance.student_id)
-            .having(func.avg(models.TopicPerformance.average_score) < 60)
-            .subquery()
-        )
-        at_risk_count = db.query(func.count()).select_from(at_risk_subquery).scalar() or 0
-        
-        # Count materials
-        materials_count = (
-            db.query(models.MaterialTopic)
-            .filter(
-                models.MaterialTopic.course_id == course.id,
-                models.MaterialTopic.approved_by_lecturer == True
-            )
-            .count()
-        )
-        
-        # Count pending approvals
-        pending = (
-            db.query(models.MaterialTopic)
-            .filter(
-                models.MaterialTopic.course_id == course.id,
-                models.MaterialTopic.approved_by_lecturer == False
-            )
-            .count()
-        )
+        pending = material_counts.get((course.id, False), 0)
         total_pending += pending
         
         course_stats.append(LecturerCourseStats(
@@ -662,9 +658,9 @@ def get_lecturer_dashboard(
             course_code=course.code,
             course_name=course.name,
             enrolled_students=enrolled,
-            at_risk_students=at_risk_count,
+            at_risk_students=at_risk_by_course.get(course.id, 0),
             avg_class_score=round(avg_score, 1),
-            materials_count=materials_count,
+            materials_count=material_counts.get((course.id, True), 0),
             pending_approvals=pending
         ))
     
@@ -706,39 +702,44 @@ def get_lecturer_dashboard(
     # Context bundles per course (limited for dashboard view)
     engine = get_recommendation_engine()
     context_bundles: List[LecturerBundleItem] = []
-    for course in courses:
-        bundles = engine.generate_context_bundles(
-            db=db,
-            course_id=course.id,
-            max_bundles=2,
-            materials_per_bundle=3,
-            include_scores=False,
-        )
-        for bundle in bundles:
-            materials = [
-                LecturerBundleMaterial(
-                    id=m["id"],
-                    title=m["title"],
-                    url=m["url"],
-                    source=m["source"],
-                    type=m["type"],
-                )
-                for m in bundle.get("materials", [])
-            ]
-            context_bundles.append(
-                LecturerBundleItem(
-                    course_id=bundle["course_id"],
-                    week_number=bundle["week_number"],
-                    topic=bundle["topic"],
-                    summary=bundle["summary"],
-                    materials=materials,
-                )
+    bundles = engine.generate_context_bundles_for_courses(
+        db=db,
+        course_ids=course_ids,
+        max_bundles=2,
+        materials_per_bundle=3,
+        include_scores=False,
+    )
+    for bundle in bundles:
+        materials = [
+            LecturerBundleMaterial(
+                id=m["id"],
+                title=m["title"],
+                url=m["url"],
+                source=m["source"],
+                type=m["type"],
             )
+            for m in bundle.get("materials", [])
+        ]
+        context_bundles.append(
+            LecturerBundleItem(
+                course_id=bundle["course_id"],
+                week_number=bundle["week_number"],
+                topic=bundle["topic"],
+                summary=bundle["summary"],
+                materials=materials,
+            )
+        )
 
     # Rating insights: identify lowest-rated materials across lecturer's courses
     rating_insights: List[RatingInsightItem] = []
     ratings = (
         db.query(models.MaterialRating)
+        .options(
+            joinedload(models.MaterialRating.material).options(
+                load_only(models.Material.title),
+                selectinload(models.Material.topics).load_only(models.MaterialTopic.course_id),
+            )
+        )
         .join(models.Material, models.MaterialRating.material_id == models.Material.id)
         .outerjoin(
             models.MaterialTopic,
@@ -752,18 +753,16 @@ def get_lecturer_dashboard(
         .all()
     )
 
+    courses_by_id = {course.id: course for course in courses}
     grouped: Dict[int, Dict[str, Any]] = defaultdict(
         lambda: {"ratings": [], "material": None, "course": None}
     )
     for r in ratings:
         mat = r.material
         # Find any associated course via topics owned by this lecturer
-        topic = None
-        for t in mat.topics:
-            if t.course.lecturer_id == current_user.id:
-                topic = t
-                break
-        course = topic.course if topic else None
+        course = next(
+            (courses_by_id[t.course_id] for t in mat.topics if t.course_id in courses_by_id), None
+        )
         entry = grouped[mat.id]
         entry["ratings"].append(r.rating)
         entry["material"] = mat

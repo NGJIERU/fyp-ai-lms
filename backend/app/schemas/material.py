@@ -1,21 +1,10 @@
 """
 Pydantic schemas for Material Crawling & Repository module
 """
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 from enum import Enum
-
-
-class MaterialType(str, Enum):
-    PDF = "pdf"
-    PPT = "ppt"
-    VIDEO = "video"
-    ARTICLE = "article"
-    REPOSITORY = "repository"
-    BLOG = "blog"
-    DATASET = "dataset"
-    EXERCISE = "exercise"
 
 
 class MaterialSource(str, Enum):
@@ -37,7 +26,7 @@ class MaterialBase(BaseModel):
     title: str = Field(..., description="Material title")
     url: str = Field(..., description="Material URL")
     source: str = Field(..., description="Source name")
-    type: MaterialType = Field(..., description="Material type")
+    type: str = Field(..., description="Material type, e.g. article, video, course or pdf")
     author: Optional[str] = Field(None, description="Author name")
     publish_date: Optional[datetime] = Field(None, description="Publish date")
     description: Optional[str] = Field(None, description="Description")
@@ -60,6 +49,11 @@ class MaterialUpdate(BaseModel):
 
 class MaterialRead(MaterialBase):
     id: int
+    url: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("link", "url"),
+        description="Web address, or for an uploaded file the API address that needs a login",
+    )
     quality_score: float
     created_at: datetime
     updated_at: datetime
@@ -162,4 +156,20 @@ class MaterialResponse(MaterialRead):
     file_name: Optional[str] = Field(None, description="Original filename")
     file_size: Optional[int] = Field(None, description="File size in bytes")
     content_type: Optional[str] = Field(None, description="MIME type")
+
+
+class CourseMaterialRead(MaterialResponse):
+    week_number: int
+    approved_by_lecturer: bool
+    uploader_name: Optional[str] = None
+    download_count: int
+    view_count: int
+    last_downloaded_at: Optional[datetime] = None
+
+
+class CourseMaterialUpdate(BaseModel):
+    """Only the fields that are sent are changed. The description may be cleared with null."""
+    title: str = Field(None, min_length=1, max_length=255)
+    description: Optional[str] = None
+    week_number: int = Field(None, ge=1, le=14)
 
